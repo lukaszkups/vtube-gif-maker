@@ -1,0 +1,26 @@
+{
+  "name": "vtuber-gif-generator",
+  "version": "1.0.0",
+  "description": "Split sprite sheets into sticker-style GIFs with automatic cut-out borders",
+  "main": "main.js",
+  "scripts": {
+    "start": "env -u ELECTRON_RUN_AS_NODE electron . --no-sandbox --disable-setuid-sandbox",
+    "start:sandbox": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "test:pipeline": "node scripts/test-pipeline.js"
+  },
+  "keywords": [
+    "vtuber",
+    "gif",
+    "sprite",
+    "electron"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3",
+    "sharp": "^0.33.5"
+  }
+}

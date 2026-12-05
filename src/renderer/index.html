@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VTuber GIF Generator</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">VTuber GIF Generator</div>
+      <div class="topbar-actions">
+        <button id="btn-open" type="button">Open sprite sheet</button>
+      </div>
+    </header>
+
+    <section class="controls">
+      <label>
+        Columns
+        <input id="grid-cols" type="number" min="1" max="32" step="1" value="3" />
+      </label>
+      <label>
+        Rows
+        <input id="grid-rows" type="number" min="1" max="32" step="1" value="2" />
+      </label>
+      <button id="btn-auto-grid" type="button" class="secondary">Auto grid</button>
+      <button id="btn-apply-grid" type="button" class="secondary">Apply grid</button>
+      <label>
+        Border
+        <input id="border-px" type="range" min="8" max="48" value="20" />
+        <span id="border-px-val">20</span>
+      </label>
+      <label>
+        Jaggedness
+        <input id="jaggedness" type="range" min="0" max="100" value="45" />
+        <span id="jaggedness-val">0.45</span>
+      </label>
+      <label>
+        Body fill
+        <input id="body-fill" type="range" min="0" max="100" value="55" />
+        <span id="body-fill-val">55</span>
+      </label>
+      <label>
+        White threshold
+        <input id="white-threshold" type="range" min="200" max="255" value="250" />
+        <span id="white-threshold-val">250</span>
+      </label>
+      <label>
+        Preview bg
+        <select id="preview-bg">
+          <option value="checker">Checker</option>
+          <option value="black" selected>Black</option>
+          <option value="white">White</option>
+        </select>
+      </label>
+      <button id="btn-refresh-previews" type="button" class="secondary">Refresh cut-outs</button>
+    </section>
+
+    <main class="layout">
+      <section class="panel sprites-panel">
+        <div class="panel-head">
+          <h2>Sprites</h2>
+          <div class="panel-actions">
+            <button id="btn-select-all" type="button" class="secondary">Select all</button>
+            <button id="btn-select-none" type="button" class="secondary">Select none</button>
+            <button id="btn-export-static" type="button">Export selected GIFs</button>
+          </div>
+        </div>
+        <div id="status" class="status">Open one sprite sheet, auto-detect grid, then adjust rows/cols if needed.</div>
+        <div id="sprite-grid" class="sprite-grid"></div>
+      </section>
+
+      <aside class="panel anim-panel">
+        <div class="panel-head">
+          <h2>Animation</h2>
+        </div>
+        <p class="hint">
+          For each selected sprite, export one looping GIF. Same artwork every frame;
+          only the cutout border is re-randomized.
+        </p>
+        <div class="anim-controls">
+          <label>
+            Frames
+            <input id="anim-frame-count" type="number" min="2" max="60" step="1" value="6" />
+          </label>
+          <label>
+            Delay (ms)
+            <input id="delay-ms" type="number" min="20" max="2000" step="10" value="120" />
+          </label>
+          <button id="btn-export-anim" type="button">Export animated GIFs</button>
+        </div>
+      </aside>
+    </main>
+
+    <div id="node-modal" class="node-modal hidden">
+      <div class="node-modal-panel">
+        <div class="node-modal-head">
+          <strong id="node-modal-title">Edit cutout</strong>
+          <button id="node-close" type="button" class="secondary">Close</button>
+        </div>
+        <canvas id="node-canvas" width="700" height="700"></canvas>
+        <div class="node-offset-controls">
+          <span class="node-offset-label">Image position</span>
+          <label>
+            Padding
+            <input id="node-padding" type="number" min="0" max="200" step="1" value="0" />
+          </label>
+          <label>
+            Offset X
+            <input id="node-offset-x" type="number" min="-200" max="200" step="1" value="0" />
+          </label>
+          <label>
+            Offset Y
+            <input id="node-offset-y" type="number" min="-200" max="200" step="1" value="0" />
+          </label>
+          <div class="node-nudge">
+            <button id="node-nudge-up" type="button" class="secondary" title="Move image up">Up</button>
+            <button id="node-nudge-left" type="button" class="secondary" title="Move image left">Left</button>
+            <button id="node-nudge-right" type="button" class="secondary" title="Move image right">Right</button>
+            <button id="node-nudge-down" type="button" class="secondary" title="Move image down">Down</button>
+          </div>
+        </div>
+        <div class="node-modal-actions">
+          <button id="node-new-poly" type="button" class="secondary">New shape</button>
+          <button id="node-close-poly" type="button" class="secondary">Close shape</button>
+          <button id="node-undo" type="button" class="secondary">Undo point</button>
+          <button id="node-clear" type="button" class="secondary">Clear all</button>
+          <button id="node-save" type="button">Save cutout mask</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="anim-preview-modal" class="node-modal hidden">
+      <div class="node-modal-panel anim-preview-panel">
+        <div class="node-modal-head">
+          <strong id="anim-preview-title">Cutout animation preview</strong>
+          <button id="anim-preview-close" type="button" class="secondary">Close</button>
+        </div>
+        <img id="anim-preview-image" class="anim-preview-image bg-black" alt="Animation preview" />
+        <div class="anim-preview-meta" id="anim-preview-meta">Frame 1 / 1</div>
+        <div class="node-modal-actions">
+          <button id="anim-preview-regen" type="button" class="secondary">Regenerate</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
