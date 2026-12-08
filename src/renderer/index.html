@@ -14,6 +14,14 @@
     <header class="topbar">
       <div class="brand">VTuber GIF Generator</div>
       <div class="topbar-actions">
+        <label class="check">
+          <input id="opt-clear-shapes" type="checkbox" checked />
+          Clear shapes on new sheet
+        </label>
+        <label class="check">
+          <input id="opt-keep-grid" type="checkbox" checked />
+          Keep columns/rows on new sheet
+        </label>
         <button id="btn-open" type="button">Open sprite sheet</button>
       </div>
     </header>
@@ -100,11 +108,19 @@
       <div class="node-modal-panel">
         <div class="node-modal-head">
           <strong id="node-modal-title">Edit cutout</strong>
-          <button id="node-close" type="button" class="secondary">Close</button>
+          <div class="node-modal-head-actions">
+            <div class="node-zoom-controls">
+              <button id="node-zoom-out" type="button" class="secondary" title="Expand crop on all sides">-</button>
+              <span id="node-zoom-val">0×0</span>
+              <button id="node-zoom-in" type="button" class="secondary" title="Shrink crop on all sides">+</button>
+              <button id="node-zoom-reset" type="button" class="secondary" title="Reset crop size">Reset</button>
+            </div>
+            <button id="node-close" type="button" class="secondary">Close</button>
+          </div>
         </div>
         <canvas id="node-canvas" width="700" height="700"></canvas>
         <div class="node-offset-controls">
-          <span class="node-offset-label">Image position</span>
+          <span class="node-offset-label">Crop from sheet</span>
           <label>
             Padding
             <input id="node-padding" type="number" min="0" max="200" step="1" value="0" />

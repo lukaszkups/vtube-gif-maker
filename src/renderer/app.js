@@ -13,6 +13,11 @@ const state = {
     padding: 0,
     offsetX: 0,
     offsetY: 0,
+    baseCrop: null,
+    baseWidth: 0,
+    baseHeight: 0,
+    previewUrl: null,
+    previewToken: 0,
   },
   animPreview: {
     spriteId: null,
@@ -24,6 +29,8 @@ const state = {
 
 const els = {
   open: document.getElementById('btn-open'),
+  optClearShapes: document.getElementById('opt-clear-shapes'),
+  optKeepGrid: document.getElementById('opt-keep-grid'),
   autoGrid: document.getElementById('btn-auto-grid'),
   applyGrid: document.getElementById('btn-apply-grid'),
   gridCols: document.getElementById('grid-cols'),
@@ -62,6 +69,10 @@ const els = {
   nodeNudgeLeft: document.getElementById('node-nudge-left'),
   nodeNudgeRight: document.getElementById('node-nudge-right'),
   nodeNudgeDown: document.getElementById('node-nudge-down'),
+  nodeZoomIn: document.getElementById('node-zoom-in'),
+  nodeZoomOut: document.getElementById('node-zoom-out'),
+  nodeZoomReset: document.getElementById('node-zoom-reset'),
+  nodeZoomVal: document.getElementById('node-zoom-val'),
   animPreviewModal: document.getElementById('anim-preview-modal'),
   animPreviewTitle: document.getElementById('anim-preview-title'),
   animPreviewImage: document.getElementById('anim-preview-image'),
@@ -129,6 +140,21 @@ function previewBgClass() {
   return '';
 }
 
+function stripGifExt(name) {
+  return String(name || '').replace(/\.gif$/i, '');
+}
+
+function normalizeExportName(value, fallback = 'sprite') {
+  const cleaned = stripGifExt(value)
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^\.+/, '')
+    .slice(0, 80);
+  return cleaned || stripGifExt(fallback) || 'sprite';
+}
+
 function renderSprites() {
   els.grid.innerHTML = '';
   const bgClass = previewBgClass();
@@ -147,12 +173,30 @@ function renderSprites() {
     const meta = document.createElement('div');
     meta.className = 'sprite-meta';
 
+    const fileRow = document.createElement('div');
+    fileRow.className = 'filename-row';
+
     const nameInput = document.createElement('input');
     nameInput.type = 'text';
-    nameInput.value = sprite.name;
+    nameInput.className = 'filename-input';
+    nameInput.placeholder = 'filename';
+    nameInput.spellcheck = false;
+    nameInput.value = stripGifExt(sprite.name || sprite.id);
+    nameInput.title = 'Export filename (.gif is added automatically)';
     nameInput.addEventListener('change', () => {
-      sprite.name = nameInput.value.trim() || sprite.id;
+      sprite.name = normalizeExportName(nameInput.value, sprite.id);
+      nameInput.value = sprite.name;
     });
+    nameInput.addEventListener('blur', () => {
+      sprite.name = normalizeExportName(nameInput.value, sprite.id);
+      nameInput.value = sprite.name;
+    });
+
+    const ext = document.createElement('span');
+    ext.className = 'filename-ext';
+    ext.textContent = '.gif';
+
+    fileRow.append(nameInput, ext);
 
     const row = document.createElement('div');
     row.className = 'row';
@@ -181,7 +225,7 @@ function renderSprites() {
     actions.append(previewBtn);
 
     row.append(selectLabel, size);
-    meta.append(nameInput, row, actions);
+    meta.append(fileRow, row, actions);
     card.append(preview, meta);
     els.grid.append(card);
   }
@@ -226,17 +270,25 @@ function clearAllSprites() {
   state.sprites = [];
 }
 
-function replaceSprites(sprites) {
-  const previousNames = new Set(state.sprites.filter((s) => s.selected).map((s) => s.name));
-  const previousMasks = new Map(state.sprites.map((s) => [s.name, s.manualFillPolygons || []]));
+function replaceSprites(sprites, { clearShapes = false } = {}) {
+  const previous = state.sprites.slice();
   clearAllSprites();
-  state.sprites = sprites.map((sprite, index) => ({
-    ...sprite,
-    id: `sprite-${index + 1}`,
-    name: sprite.name || `sprite-${index + 1}`,
-    selected: previousNames.size ? previousNames.has(sprite.name) : true,
-    manualFillPolygons: clonePolygons(previousMasks.get(sprite.name) || []),
-  }));
+  state.sprites = sprites.map((sprite, index) => {
+    const prev = previous[index];
+    const defaultName = `sprite-${index + 1}`;
+    return {
+      ...sprite,
+      id: defaultName,
+      name: normalizeExportName(prev?.name || sprite.name || defaultName, defaultName),
+      selected: prev ? Boolean(prev.selected) : true,
+      manualFillPolygons: clearShapes
+        ? []
+        : clonePolygons(prev?.manualFillPolygons || []),
+      crop: sprite.crop
+        ? { ...sprite.crop }
+        : { x0: 0, y0: 0, width: sprite.width, height: sprite.height },
+    };
+  });
 
   for (const sprite of state.sprites) {
     state.rawUrls.set(
@@ -246,7 +298,7 @@ function replaceSprites(sprites) {
   }
 }
 
-async function rebuildFromSheet(autoDetectGrid) {
+async function rebuildFromSheet(autoDetectGrid, { clearShapes = false } = {}) {
   if (!state.sheetPath) {
     setStatus('Open a sprite sheet first.', true);
     return;
@@ -255,9 +307,11 @@ async function rebuildFromSheet(autoDetectGrid) {
   setStatus(autoDetectGrid ? 'Auto-detecting grid…' : 'Applying grid…');
   try {
     const result = await window.api.extractFromSheet(state.sheetPath, gridOptions(autoDetectGrid));
-    els.gridCols.value = result.cols;
-    els.gridRows.value = result.rows;
-    replaceSprites(result.sprites);
+    if (autoDetectGrid) {
+      els.gridCols.value = result.cols;
+      els.gridRows.value = result.rows;
+    }
+    replaceSprites(result.sprites, { clearShapes });
     renderSprites();
     await refreshCutoutPreviews();
   } catch (err) {
@@ -270,7 +324,9 @@ async function openSheet() {
   const filePath = await window.api.openImage();
   if (!filePath) return;
   state.sheetPath = filePath;
-  await rebuildFromSheet(true);
+  const keepGrid = Boolean(els.optKeepGrid.checked);
+  const clearShapes = Boolean(els.optClearShapes.checked);
+  await rebuildFromSheet(!keepGrid, { clearShapes });
 }
 
 async function exportStatic() {
@@ -405,12 +461,54 @@ function readOffsetInputsToEditor() {
   syncOffsetInputsFromEditor();
 }
 
-function editorCanvasSize(sprite) {
+const EDITOR_PAD_STEP = 8;
+
+function editorCanvasSize() {
   const pad = state.editor.padding;
   return {
-    width: sprite.width + pad * 2,
-    height: sprite.height + pad * 2,
+    width: state.editor.baseWidth + pad * 2,
+    height: state.editor.baseHeight + pad * 2,
   };
+}
+
+function syncZoomLabel() {
+  const { width, height } = editorCanvasSize();
+  const pad = state.editor.padding;
+  els.nodeZoomVal.textContent = pad > 0 ? `${width}×${height} (+${pad})` : `${width}×${height}`;
+}
+
+function remapPolygonsForPadding(oldPad, newPad) {
+  if (oldPad === newPad) return;
+  const baseW = state.editor.baseWidth;
+  const baseH = state.editor.baseHeight;
+  const oldW = baseW + oldPad * 2;
+  const oldH = baseH + oldPad * 2;
+  const newW = baseW + newPad * 2;
+  const newH = baseH + newPad * 2;
+  if (oldW <= 0 || oldH <= 0 || newW <= 0 || newH <= 0) return;
+
+  for (const poly of state.editor.polygons) {
+    for (const p of poly.points) {
+      const x = p.x * oldW - oldPad + newPad;
+      const y = p.y * oldH - oldPad + newPad;
+      p.x = clamp01(x / newW);
+      p.y = clamp01(y / newH);
+    }
+  }
+}
+
+function setEditorPadding(nextPad, { syncInput = true } = {}) {
+  const oldPad = state.editor.padding;
+  const pad = Math.max(0, Math.min(200, Math.round(Number(nextPad) || 0)));
+  remapPolygonsForPadding(oldPad, pad);
+  state.editor.padding = pad;
+  if (syncInput) els.nodePadding.value = String(pad);
+  syncZoomLabel();
+  refreshEditorSheetPreview();
+}
+
+function nudgeEditorPadding(delta) {
+  setEditorPadding(state.editor.padding + delta);
 }
 
 function openNodeEditor(spriteId) {
@@ -423,10 +521,18 @@ function openNodeEditor(spriteId) {
   state.editor.padding = 0;
   state.editor.offsetX = 0;
   state.editor.offsetY = 0;
+  state.editor.baseWidth = sprite.width;
+  state.editor.baseHeight = sprite.height;
+  state.editor.baseCrop = sprite.crop
+    ? { ...sprite.crop }
+    : { x0: 0, y0: 0, width: sprite.width, height: sprite.height };
+  state.editor.previewUrl = state.rawUrls.get(sprite.id) || null;
   syncOffsetInputsFromEditor();
+  syncZoomLabel();
   els.nodeTitle.textContent = `Cutout editor - ${sprite.name}`;
   els.nodeModal.classList.remove('hidden');
   drawNodeEditor();
+  refreshEditorSheetPreview();
 }
 
 function closeNodeEditor() {
@@ -439,6 +545,12 @@ function closeNodeEditor() {
   state.editor.padding = 0;
   state.editor.offsetX = 0;
   state.editor.offsetY = 0;
+  state.editor.baseCrop = null;
+  state.editor.baseWidth = 0;
+  state.editor.baseHeight = 0;
+  state.editor.previewUrl = null;
+  state.editor.previewToken += 1;
+  syncZoomLabel();
 }
 
 function wrapPolygons(polyList) {
@@ -447,6 +559,37 @@ function wrapPolygons(polyList) {
 
 function clonePolygons(polyList) {
   return polyList.map((poly) => poly.map((p) => ({ x: p.x, y: p.y })));
+}
+
+async function refreshEditorSheetPreview() {
+  const sprite = state.sprites.find((s) => s.id === state.editor.spriteId);
+  if (!sprite || !state.editor.baseCrop || !sprite.sourcePath) {
+    drawNodeEditor();
+    return;
+  }
+
+  const token = ++state.editor.previewToken;
+  readOffsetInputsToEditor();
+
+  try {
+    const preview = await window.api.recropFromSheet({
+      sourcePath: sprite.sourcePath,
+      crop: state.editor.baseCrop,
+      padding: state.editor.padding,
+      offsetX: state.editor.offsetX,
+      offsetY: state.editor.offsetY,
+    });
+    if (token !== state.editor.previewToken) return;
+    state.editor.previewUrl = rgbaToObjectUrl(
+      preview.rgbaBase64,
+      preview.width,
+      preview.height
+    );
+    drawNodeEditor();
+  } catch (err) {
+    console.error(err);
+    setStatus(`Sheet preview failed: ${err.message || err}`, true);
+  }
 }
 
 async function saveNodeEditor() {
@@ -459,11 +602,14 @@ async function saveNodeEditor() {
     .map((poly) => poly.points.map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) })));
 
   try {
-    if (state.editor.padding !== 0 || state.editor.offsetX !== 0 || state.editor.offsetY !== 0) {
-      const baked = await window.api.bakeOffset({
-        rgbaBase64: sprite.rgbaBase64,
-        width: sprite.width,
-        height: sprite.height,
+    if (
+      sprite.sourcePath &&
+      state.editor.baseCrop &&
+      (state.editor.padding !== 0 || state.editor.offsetX !== 0 || state.editor.offsetY !== 0)
+    ) {
+      const baked = await window.api.recropFromSheet({
+        sourcePath: sprite.sourcePath,
+        crop: state.editor.baseCrop,
         padding: state.editor.padding,
         offsetX: state.editor.offsetX,
         offsetY: state.editor.offsetY,
@@ -471,6 +617,7 @@ async function saveNodeEditor() {
       sprite.rgbaBase64 = baked.rgbaBase64;
       sprite.width = baked.width;
       sprite.height = baked.height;
+      sprite.crop = baked.crop;
       state.rawUrls.set(
         sprite.id,
         rgbaToObjectUrl(sprite.rgbaBase64, sprite.width, sprite.height)
@@ -495,33 +642,34 @@ function drawNodeEditor() {
   canvas.height = Math.max(320, Math.round(rect.height));
   const ctx = canvas.getContext('2d');
 
-  const raw = state.rawUrls.get(sprite.id);
-  if (!raw) return;
+  const previewUrl = state.editor.previewUrl || state.rawUrls.get(sprite.id);
+  if (!previewUrl) return;
 
   const img = new Image();
   img.onload = () => {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const virtual = editorCanvasSize(sprite);
+    const virtual = editorCanvasSize();
     const scale = Math.min(canvas.width / virtual.width, canvas.height / virtual.height);
     const drawW = virtual.width * scale;
     const drawH = virtual.height * scale;
     const ox = (canvas.width - drawW) / 2;
     const oy = (canvas.height - drawH) / 2;
-    state.editor.fit = { ox, oy, drawW, drawH, virtualW: virtual.width, virtualH: virtual.height };
+    state.editor.fit = {
+      ox,
+      oy,
+      drawW,
+      drawH,
+      virtualW: virtual.width,
+      virtualH: virtual.height,
+    };
 
-    // Virtual canvas background (white paper area)
     ctx.fillStyle = '#fff';
     ctx.fillRect(ox, oy, drawW, drawH);
+    // Full recrop from the original sheet (includes neighboring missing pose pixels).
+    ctx.drawImage(img, ox, oy, drawW, drawH);
 
-    const contentX = ox + (state.editor.padding + state.editor.offsetX) * scale;
-    const contentY = oy + (state.editor.padding + state.editor.offsetY) * scale;
-    const contentW = sprite.width * scale;
-    const contentH = sprite.height * scale;
-    ctx.drawImage(img, contentX, contentY, contentW, contentH);
-
-    // Edge guide for virtual canvas
     ctx.strokeStyle = '#3d8bfd';
     ctx.lineWidth = 1;
     ctx.strokeRect(ox + 0.5, oy + 0.5, drawW - 1, drawH - 1);
@@ -534,12 +682,12 @@ function drawNodeEditor() {
     ctx.fillStyle = '#d7e4ff';
     ctx.font = '13px sans-serif';
     ctx.fillText(
-      'Padding expands canvas. Offset moves the image. Draw cutout shape, then Save.',
+      'Zoom expands/shrinks crop on all sides. Draw cutout, then Save.',
       12,
       20
     );
   };
-  img.src = raw;
+  img.src = previewUrl;
 }
 
 function drawPolygon(ctx, poly, active) {
@@ -724,7 +872,7 @@ function nudgeOffset(dx, dy) {
   state.editor.offsetX = Math.max(-200, Math.min(200, state.editor.offsetX + dx));
   state.editor.offsetY = Math.max(-200, Math.min(200, state.editor.offsetY + dy));
   syncOffsetInputsFromEditor();
-  drawNodeEditor();
+  refreshEditorSheetPreview();
 }
 
 els.nodeClose.addEventListener('click', closeNodeEditor);
@@ -735,14 +883,17 @@ els.nodeNewPoly.addEventListener('click', newPolygon);
 els.nodeClosePoly.addEventListener('click', closeActivePolygon);
 els.nodeUndo.addEventListener('click', undoPoint);
 els.nodeClear.addEventListener('click', clearPolygons);
-for (const el of [els.nodePadding, els.nodeOffsetX, els.nodeOffsetY]) {
+els.nodePadding.addEventListener('change', () => {
+  setEditorPadding(els.nodePadding.value, { syncInput: false });
+});
+for (const el of [els.nodeOffsetX, els.nodeOffsetY]) {
   el.addEventListener('change', () => {
     readOffsetInputsToEditor();
-    drawNodeEditor();
+    refreshEditorSheetPreview();
   });
   el.addEventListener('input', () => {
     readOffsetInputsToEditor();
-    drawNodeEditor();
+    refreshEditorSheetPreview();
   });
 }
 els.nodeNudgeUp.addEventListener('click', () => nudgeOffset(0, -4));
@@ -750,6 +901,20 @@ els.nodeNudgeDown.addEventListener('click', () => nudgeOffset(0, 4));
 els.nodeNudgeLeft.addEventListener('click', () => nudgeOffset(-4, 0));
 els.nodeNudgeRight.addEventListener('click', () => nudgeOffset(4, 0));
 els.nodeCanvas.addEventListener('mousedown', handleCanvasDown);
+els.nodeCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+els.nodeCanvas.addEventListener(
+  'wheel',
+  (ev) => {
+    if (els.nodeModal.classList.contains('hidden')) return;
+    ev.preventDefault();
+    // Wheel up = zoom in = shrink crop; wheel down = expand crop on all sides.
+    nudgeEditorPadding(ev.deltaY < 0 ? -EDITOR_PAD_STEP : EDITOR_PAD_STEP);
+  },
+  { passive: false }
+);
+els.nodeZoomIn.addEventListener('click', () => nudgeEditorPadding(-EDITOR_PAD_STEP));
+els.nodeZoomOut.addEventListener('click', () => nudgeEditorPadding(EDITOR_PAD_STEP));
+els.nodeZoomReset.addEventListener('click', () => setEditorPadding(0));
 window.addEventListener('mousemove', handleCanvasMove);
 window.addEventListener('mouseup', handleCanvasUp);
 els.nodeModal.addEventListener('click', (ev) => {

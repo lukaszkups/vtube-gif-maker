@@ -214,12 +214,41 @@ button:disabled {
   gap: 0.35rem;
 }
 
-.sprite-meta input[type="text"] {
-  width: 100%;
+.filename-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
   background: #0f1218;
   border: 1px solid var(--panel-border);
   border-radius: 4px;
+  padding: 0 0.45rem 0 0;
+  overflow: hidden;
+}
+
+.filename-row:focus-within {
+  border-color: var(--accent);
+}
+
+.sprite-meta .filename-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   padding: 0.35rem 0.45rem;
+  color: inherit;
+}
+
+.sprite-meta .filename-input:focus {
+  outline: none;
+}
+
+.filename-ext {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: none;
 }
 
 .sprite-meta .row {
@@ -331,6 +360,31 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.node-modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.node-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.node-zoom-controls button {
+  padding: 0.25rem 0.55rem;
+  min-width: 2rem;
+}
+
+#node-zoom-val {
+  min-width: 3.2rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #node-canvas {

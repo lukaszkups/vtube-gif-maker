@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   saveGif: (defaultName) => ipcRenderer.invoke('dialog:saveGif', defaultName),
   extractFromSheet: (filePath, options) =>
     ipcRenderer.invoke('sprites:extractFromSheet', { filePath, options }),
-  bakeOffset: (payload) => ipcRenderer.invoke('sprites:bakeOffset', payload),
+  recropFromSheet: (payload) => ipcRenderer.invoke('sprites:recropFromSheet', payload),
   previewCutout: (payload) => ipcRenderer.invoke('sprites:previewCutout', payload),
   previewCutoutFrames: (payload) => ipcRenderer.invoke('sprites:previewCutoutFrames', payload),
   exportStaticGifs: (payload) => ipcRenderer.invoke('export:staticGifs', payload),

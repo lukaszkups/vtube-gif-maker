@@ -6,6 +6,44 @@ const { encodeStaticGif, encodeAnimatedGif } = require('./src/lib/exportGif');
 
 let mainWindow = null;
 
+function prefsPath() {
+  return path.join(app.getPath('userData'), 'prefs.json');
+}
+
+function loadPrefs() {
+  try {
+    const raw = fs.readFileSync(prefsPath(), 'utf8');
+    const data = JSON.parse(raw);
+    return {
+      lastOpenDir: typeof data.lastOpenDir === 'string' ? data.lastOpenDir : null,
+      lastExportDir: typeof data.lastExportDir === 'string' ? data.lastExportDir : null,
+    };
+  } catch {
+    return { lastOpenDir: null, lastExportDir: null };
+  }
+}
+
+function savePrefs(patch) {
+  const next = { ...loadPrefs(), ...patch };
+  try {
+    fs.mkdirSync(path.dirname(prefsPath()), { recursive: true });
+    fs.writeFileSync(prefsPath(), JSON.stringify(next, null, 2));
+  } catch (err) {
+    console.error('Failed to save prefs:', err);
+  }
+  return next;
+}
+
+function existingDir(dirPath) {
+  if (!dirPath) return undefined;
+  try {
+    if (fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()) return dirPath;
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -34,33 +72,44 @@ app.on('window-all-closed', () => {
 });
 
 ipcMain.handle('dialog:openImage', async () => {
+  const prefs = loadPrefs();
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Open sprite sheet image',
     properties: ['openFile'],
+    defaultPath: existingDir(prefs.lastOpenDir),
     filters: [
       { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] },
     ],
   });
   if (result.canceled || !result.filePaths[0]) return null;
-  return result.filePaths[0];
+  const filePath = result.filePaths[0];
+  savePrefs({ lastOpenDir: path.dirname(filePath) });
+  return filePath;
 });
 
 ipcMain.handle('dialog:chooseFolder', async () => {
+  const prefs = loadPrefs();
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose export folder',
     properties: ['openDirectory', 'createDirectory'],
+    defaultPath: existingDir(prefs.lastExportDir),
   });
   if (result.canceled || !result.filePaths[0]) return null;
-  return result.filePaths[0];
+  const folderPath = result.filePaths[0];
+  savePrefs({ lastExportDir: folderPath });
+  return folderPath;
 });
 
 ipcMain.handle('dialog:saveGif', async (_event, defaultName = 'animation.gif') => {
+  const prefs = loadPrefs();
+  const exportDir = existingDir(prefs.lastExportDir);
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Save GIF',
-    defaultPath: defaultName,
+    defaultPath: exportDir ? path.join(exportDir, defaultName) : defaultName,
     filters: [{ name: 'GIF', extensions: ['gif'] }],
   });
   if (result.canceled || !result.filePath) return null;
+  savePrefs({ lastExportDir: path.dirname(result.filePath) });
   return result.filePath;
 });
 
@@ -97,6 +146,14 @@ ipcMain.handle('sprites:extractFromSheet', async (_event, payload) => {
     name: `sprite-${index + 1}`,
     sourcePath: filePath,
     sourceName: path.basename(filePath),
+    sourceWidth: width,
+    sourceHeight: height,
+    crop: {
+      x0: sprite.x0,
+      y0: sprite.y0,
+      width: sprite.width,
+      height: sprite.height,
+    },
     width: sprite.width,
     height: sprite.height,
     rgbaBase64: sprite.rgba.toString('base64'),
@@ -106,35 +163,26 @@ ipcMain.handle('sprites:extractFromSheet', async (_event, payload) => {
   return { sprites: allSprites, cols, rows };
 });
 
-ipcMain.handle('sprites:bakeOffset', async (_event, payload) => {
-  const { rgbaBase64, width, height, padding = 0, offsetX = 0, offsetY = 0 } = payload;
-  const src = Buffer.from(rgbaBase64, 'base64');
-  const pad = Math.max(0, Math.round(Number(padding) || 0));
-  const ox = Math.round(Number(offsetX) || 0);
-  const oy = Math.round(Number(offsetY) || 0);
-  const outW = width + pad * 2;
-  const outH = height + pad * 2;
-  const out = Buffer.alloc(outW * outH * 4, 255);
+ipcMain.handle('sprites:recropFromSheet', async (_event, payload) => {
+  const {
+    sourcePath,
+    crop,
+    padding = 0,
+    offsetX = 0,
+    offsetY = 0,
+  } = payload;
 
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      const dx = pad + ox + x;
-      const dy = pad + oy + y;
-      if (dx < 0 || dy < 0 || dx >= outW || dy >= outH) continue;
-      const sp = (y * width + x) * 4;
-      const dp = (dy * outW + dx) * 4;
-      out[dp] = src[sp];
-      out[dp + 1] = src[sp + 1];
-      out[dp + 2] = src[sp + 2];
-      out[dp + 3] = src[sp + 3];
-    }
+  if (!sourcePath || !crop) {
+    throw new Error('Missing source sheet crop data for this sprite');
   }
 
-  return {
-    width: outW,
-    height: outH,
-    rgbaBase64: out.toString('base64'),
-  };
+  const image = nativeImage.createFromPath(sourcePath);
+  if (image.isEmpty()) {
+    throw new Error(`Failed to load sheet: ${sourcePath}`);
+  }
+  const { width: sheetW, height: sheetH } = image.getSize();
+  const sheet = bgraToRgba(image.toBitmap());
+  return recropFromSheetBuffer(sheet, sheetW, sheetH, crop, padding, offsetX, offsetY);
 });
 
 ipcMain.handle('sprites:previewCutout', async (_event, payload) => {
@@ -182,7 +230,7 @@ ipcMain.handle('export:staticGifs', async (_event, payload) => {
     });
     const gif = encodeStaticGif(cut.rgba, cut.width, cut.height);
     const safeName = sanitizeFilename(sprite.name || 'sprite');
-    const outPath = path.join(folderPath, `${safeName}.gif`);
+    const outPath = uniqueGifPath(folderPath, safeName);
     fs.writeFileSync(outPath, Buffer.from(gif));
     written.push(outPath);
   }
@@ -210,7 +258,7 @@ ipcMain.handle('export:animatedGifs', async (_event, payload) => {
     }
     const gif = encodeAnimatedGif(cutFrames, delayMs);
     const safeName = sanitizeFilename(sprite.name || 'sprite');
-    const outPath = path.join(folderPath, `${safeName}.gif`);
+    const outPath = uniqueGifPath(folderPath, safeName);
     fs.writeFileSync(outPath, Buffer.from(gif));
     written.push(outPath);
   }
@@ -221,11 +269,26 @@ ipcMain.handle('export:animatedGifs', async (_event, payload) => {
 function sanitizeFilename(name) {
   return String(name)
     .trim()
+    .replace(/\.gif$/i, '')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^\.+/, '')
     .slice(0, 80) || 'sprite';
+}
+
+function uniqueGifPath(folderPath, baseName) {
+  let candidate = path.join(folderPath, `${baseName}.gif`);
+  if (!fs.existsSync(candidate)) return candidate;
+
+  let n = 1;
+  while (n < 10000) {
+    candidate = path.join(folderPath, `${baseName}-${n}.gif`);
+    if (!fs.existsSync(candidate)) return candidate;
+    n += 1;
+  }
+
+  throw new Error(`Could not find a free filename for ${baseName}.gif`);
 }
 
 function bgraToRgba(bgra) {
@@ -276,10 +339,64 @@ function splitSheetByGrid(rgba, width, height, rows, cols, padding) {
           out[dst + 3] = rgba[src + 3];
         }
       }
-      sprites.push({ rgba: out, width: cw, height: ch });
+      sprites.push({ rgba: out, width: cw, height: ch, x0, y0 });
     }
   }
   return sprites;
+}
+
+/**
+ * Re-sample a crop window from the original sheet.
+ * Padding expands the window. Offset shifts the window on the sheet so moving
+ * the character reveals neighboring pose pixels instead of empty white.
+ */
+function recropFromSheetBuffer(sheetRgba, sheetW, sheetH, crop, padding, offsetX, offsetY) {
+  const pad = Math.max(0, Math.round(Number(padding) || 0));
+  const ox = Math.round(Number(offsetX) || 0);
+  const oy = Math.round(Number(offsetY) || 0);
+  const baseW = Math.max(1, Math.round(Number(crop.width) || 1));
+  const baseH = Math.max(1, Math.round(Number(crop.height) || 1));
+  const cropX0 = Math.round(Number(crop.x0) || 0);
+  const cropY0 = Math.round(Number(crop.y0) || 0);
+
+  const outW = baseW + pad * 2;
+  const outH = baseH + pad * 2;
+  // Shift crop window opposite to visual content move so missing sheet pixels appear.
+  const srcX0 = cropX0 - pad - ox;
+  const srcY0 = cropY0 - pad - oy;
+  const out = Buffer.alloc(outW * outH * 4, 255);
+
+  for (let y = 0; y < outH; y += 1) {
+    for (let x = 0; x < outW; x += 1) {
+      const sx = srcX0 + x;
+      const sy = srcY0 + y;
+      const dp = (y * outW + x) * 4;
+      if (sx < 0 || sy < 0 || sx >= sheetW || sy >= sheetH) {
+        out[dp] = 255;
+        out[dp + 1] = 255;
+        out[dp + 2] = 255;
+        out[dp + 3] = 255;
+        continue;
+      }
+      const sp = (sy * sheetW + sx) * 4;
+      out[dp] = sheetRgba[sp];
+      out[dp + 1] = sheetRgba[sp + 1];
+      out[dp + 2] = sheetRgba[sp + 2];
+      out[dp + 3] = sheetRgba[sp + 3];
+    }
+  }
+
+  return {
+    width: outW,
+    height: outH,
+    rgbaBase64: out.toString('base64'),
+    crop: {
+      x0: srcX0,
+      y0: srcY0,
+      width: outW,
+      height: outH,
+    },
+  };
 }
 
 function buildInkMask(rgba, width, height, whiteThreshold) {
